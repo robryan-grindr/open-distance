@@ -10,10 +10,12 @@ import type { NodeRef, LegResult } from "./router.ts";
 
 const LEG_TTL_S = 60 * 60 * 24 * 30;
 
-export function nodeIdStr(n: NodeRef): string { return `${n.tx},${n.ty},${n.dense}`; }
+function nodeIdStr(n: NodeRef): string { return `${n.tx},${n.ty},${n.dense}`; }
 
+// Sorted because the leg doesn't depend on candidate order, which snapK can
+// swap for nearly equidistant nodes.
 export function candidateSetKey(candidates: NodeRef[]): string {
-  return candidates.map(nodeIdStr).join(";");
+  return candidates.map(nodeIdStr).sort().join(";");
 }
 
 export function legCacheKey(version: string, src: NodeRef, candidateSet: string): string {

@@ -455,9 +455,11 @@ along the matching segment by house-number range. Returned as `interpolated`.
   Heap key `f = g + 1.5 × (haversine_to_nearest_unsatisfied_dest / 30 m/s)`.
   Slightly inadmissible — paths may be up to ~50% non-optimal in theory,
   empirically within minutes-level accuracy for cross-region. Settles at 2M
-  nodes max → `ZERO_RESULTS` if cap hit.
-- `src/distancematrix.ts`: top-level handler. Leg cache in KV under
-  `leg2:` (src node → top-1 dest node → time+meters).
+  nodes max or stops at the 8 s deadline; destinations it hasn't reached fall
+  through to the L1 overlay, and get `ZERO_RESULTS` only if L1 has no answer.
+- `src/distancematrix.ts`: top-level handler.
+- `src/legcache.ts`: leg cache in KV under `leg3:` (src node → destination
+  candidate set → time+meters).
 - Geocode cache prefix `geo4:` in KV — bumped historically when normalizer
   semantics changed. NOT_FOUND results are intentionally not cached.
   The key is `geo4:<GEO_VERSION>:<sha1>`; `GEO_VERSION` (wrangler `[vars]`,
@@ -470,6 +472,7 @@ along the matching segment by house-number range. Returned as `interpolated`.
 src/
   index.ts               top-level Worker dispatch
   distancematrix.ts      legacy-shape DM handler + tryWasmMatrix (Rust path)
+  legcache.ts            KV leg cache keyed by source node + destination candidate set
   geocode.ts             per-state D1 sharded geocoder + TIGER fallback
   interpolate.ts         TIGER segment lookup + linear interpolation
   normalize.ts           address normalizer
