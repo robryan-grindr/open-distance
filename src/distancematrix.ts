@@ -6,6 +6,7 @@ import { snapK, getTile, SnapResult } from "./tiles";
 import { oneToMany, NodeRef, DestGroup } from "./router";
 import { formatDistance, formatDuration, Units } from "./format";
 import { haversineMeters } from "./geo";
+import { candidateSetKey, loadLegCacheBatch, writeLegCacheBatch } from "./legcache";
 
 // Version of the address shards (what `data_version` reports). GEO_VERSION is
 // bumped after a D1 address refresh; DATA_VERSION stays tied to the R2 tiles
@@ -85,43 +86,6 @@ async function resolveAll(
     if (g.status !== "OK") return { geocode: g, snaps: [] };
     const s = await snapK(env.GRAPH, env.DATA_VERSION, g.lat, g.lon, SNAP_K);
     return { geocode: g, snaps: s };
-  }));
-}
-
-function legCacheKey(version: string, src: NodeRef, dst: NodeRef): string {
-  // Versioned prefix lets us invalidate cached legs on router changes.
-  return `leg2:${version}:${src.tx},${src.ty},${src.dense}:${dst.tx},${dst.ty},${dst.dense}:driving`;
-}
-
-function nodeIdStr(n: NodeRef): string { return `${n.tx},${n.ty},${n.dense}`; }
-
-async function loadLegCacheBatch(
-  env: Env,
-  src: NodeRef,
-  dsts: NodeRef[],
-): Promise<Map<string, { timeS: number; lenM: number }>> {
-  const out = new Map<string, { timeS: number; lenM: number }>();
-  await Promise.all(dsts.map(async d => {
-    const v = await env.CACHE.get(legCacheKey(env.DATA_VERSION, src, d), "json") as { t: number; l: number } | null;
-    if (v) out.set(nodeIdStr(d), { timeS: v.t, lenM: v.l });
-  }));
-  return out;
-}
-
-async function writeLegCacheBatch(
-  env: Env,
-  src: NodeRef,
-  legs: Map<string, { timeS: number; lenM: number }>,
-  dstByKey: Map<string, NodeRef>,
-): Promise<void> {
-  await Promise.all([...legs.entries()].map(([k, v]) => {
-    const d = dstByKey.get(k);
-    if (!d) return Promise.resolve();
-    return env.CACHE.put(
-      legCacheKey(env.DATA_VERSION, src, d),
-      JSON.stringify({ t: v.timeS, l: v.lenM }),
-      { expirationTtl: 60 * 60 * 24 * 30 },
-    );
   }));
 }
 
@@ -362,10 +326,8 @@ export async function handleDistanceMatrix(url: URL, env: Env): Promise<Response
       destLon: g.lon ?? 0,
     };
   });
-  // Leg-cache key uses just the top-1 candidate (the common case). If we have
-  // to use a later candidate, that result still gets cached so future requests
-  // for the same address skip the work.
-  const destTop1: (NodeRef | null)[] = dR.map(r => r.snaps[0] ? { tx: r.snaps[0].tx, ty: r.snaps[0].ty, dense: r.snaps[0].dense } : null);
+  // null = no snap.
+  const destCacheKey: (string | null)[] = destGroups.map(g => g.candidates.length > 0 ? candidateSetKey(g.candidates) : null);
 
   for (let i = 0; i < origins.length; i++) {
     const elements: Element[] = [];
@@ -377,10 +339,8 @@ export async function handleDistanceMatrix(url: URL, env: Env): Promise<Response
     }
     const srcNode: NodeRef = { tx: oSnaps[0].tx, ty: oSnaps[0].ty, dense: oSnaps[0].dense };
 
-    // Leg cache for the top-1-to-top-1 path. Only loads cached legs for
-    // destinations where top-1 snap is non-null.
-    const cacheableDests = destTop1.filter((n): n is NodeRef => n !== null);
-    const cached = await loadLegCacheBatch(env, srcNode, cacheableDests);
+    const cacheKeys = destCacheKey.filter((k): k is string => k !== null);
+    const cached = await loadLegCacheBatch(env.CACHE, env.DATA_VERSION, srcNode, cacheKeys);
 
     // Build the set of dest groups that still need routing. For obviously
     // cross-country pairs (>1000 km haversine), skip L0 and go straight to L1 --
@@ -393,10 +353,9 @@ export async function handleDistanceMatrix(url: URL, env: Env): Promise<Response
     const L0_MAX_KM = Math.max(50, parseInt(env.L0_MAX_KM ?? "500", 10) || 500);
     const needRouting: DestGroup[] = [];
     for (let j = 0; j < destinations.length; j++) {
-      const t1 = destTop1[j];
-      if (!t1) continue;
-      if (cached.has(nodeIdStr(t1))) continue;
-      if (destGroups[j].candidates.length === 0) continue;
+      const ck = destCacheKey[j];
+      if (!ck) continue;
+      if (cached.has(ck)) continue;
       const dGeoEarly = dR[j].geocode as { lat?: number; lon?: number };
       if (oGeoEarly.lat !== undefined && dGeoEarly.lat !== undefined) {
         const dKm = haversineMeters(oGeoEarly.lat, oGeoEarly.lon!, dGeoEarly.lat, dGeoEarly.lon!) / 1000;
@@ -411,21 +370,13 @@ export async function handleDistanceMatrix(url: URL, env: Env): Promise<Response
       // budget it returns what it has and the rest falls through to L1 below,
       // instead of exceeding the 30 s CPU limit (Cloudflare error 1102).
       computed = await oneToMany(env.GRAPH, env.DATA_VERSION, srcNode, needRouting, { deadlineMs: L0_DEADLINE_MS });
-      // Cache by top-1 for each routed destination (even if route used a later candidate).
       const legsToCache = new Map<string, { timeS: number; lenM: number }>();
-      const dstByKey = new Map<string, NodeRef>();
       for (const g of needRouting) {
         const leg = computed.get(g.id);
         if (!leg) continue;
-        // Find which destination index this group belongs to.
-        const idx = parseInt(g.id.slice(1), 10);
-        const t1 = destTop1[idx];
-        if (!t1) continue;
-        const k = nodeIdStr(t1);
-        legsToCache.set(k, leg);
-        dstByKey.set(k, t1);
+        legsToCache.set(candidateSetKey(g.candidates), leg);
       }
-      await writeLegCacheBatch(env, srcNode, legsToCache, dstByKey);
+      await writeLegCacheBatch(env.CACHE, env.DATA_VERSION, srcNode, legsToCache);
     }
 
     // For each destination still unrouted by L0 (cached + computed), try
@@ -436,9 +387,9 @@ export async function handleDistanceMatrix(url: URL, env: Env): Promise<Response
     const l1Legs = new Map<number, { timeS: number; lenM: number } | null>();
     const needL1: number[] = [];
     for (let j = 0; j < destinations.length; j++) {
-      const t1 = destTop1[j];
-      if (!t1 || dR[j].geocode.status !== "OK") continue;
-      if (cached.has(nodeIdStr(t1))) continue;
+      const ck = destCacheKey[j];
+      if (!ck || dR[j].geocode.status !== "OK") continue;
+      if (cached.has(ck)) continue;
       if (computed.has(`d${j}`)) continue;
       needL1.push(j);
     }
@@ -470,13 +421,13 @@ export async function handleDistanceMatrix(url: URL, env: Env): Promise<Response
     }
 
     for (let j = 0; j < destinations.length; j++) {
-      const t1 = destTop1[j];
-      if (!t1 || dR[j].geocode.status !== "OK") {
+      const ck = destCacheKey[j];
+      if (!ck || dR[j].geocode.status !== "OK") {
         elements.push({ status: "NOT_FOUND" });
         continue;
       }
       // Prefer the L0 leg when present; fall back to the L1 leg.
-      const leg = cached.get(nodeIdStr(t1)) ?? computed.get(`d${j}`) ?? l1Legs.get(j);
+      const leg = cached.get(ck) ?? computed.get(`d${j}`) ?? l1Legs.get(j);
       if (!leg) { elements.push({ status: "ZERO_RESULTS" }); continue; }
       const meters = Math.round(leg.lenM);
       const seconds = Math.round(leg.timeS);

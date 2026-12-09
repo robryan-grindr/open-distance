@@ -14,8 +14,8 @@
 // the target tile's arrays. Switching active tiles is rare relative to pops, so
 // the await on getTile only fires on actual crossings.
 
-import { haversineMeters } from "./geo";
-import { getTile, packTileId, Tile } from "./tiles";
+import { haversineMeters } from "./geo.ts";
+import { getTile, packTileId, type Tile } from "./tiles.ts";
 
 // Weighted A* heuristic. Plain admissible h (using max road speed) under-
 // estimates true cost on city/suburban segments where you can't actually drive
@@ -114,9 +114,10 @@ export async function oneToMany(
   const out = new Map<string, LegResult>();
   if (groups.length === 0) return out;
 
-  // Target index: tilePacked -> Map<dense, group_id>. Multiple candidates per
-  // group can share the same id -- the first one reached wins.
-  const targets = new Map<number, Map<number, string>>();
+  // Target index: tilePacked -> Map<dense, group ids>. The first candidate of a
+  // group to be reached wins. Nearby destinations often share snap candidates,
+  // so one node can satisfy several groups.
+  const targets = new Map<number, Map<number, string[]>>();
   const groupSatisfied = new Set<string>();
   let remaining = 0;
   for (const g of groups) {
@@ -126,9 +127,18 @@ export async function oneToMany(
       const tp = packTileId(d.tx, d.ty);
       let inner = targets.get(tp);
       if (!inner) { inner = new Map(); targets.set(tp, inner); }
-      if (!inner.has(d.dense)) {
-        inner.set(d.dense, g.id);
-      }
+      const ids = inner.get(d.dense);
+      if (ids) ids.push(g.id);
+      else inner.set(d.dense, [g.id]);
+    }
+  }
+
+  function satisfy(ids: string[], timeS: number, lenM: number): void {
+    for (const id of ids) {
+      if (groupSatisfied.has(id)) continue;
+      groupSatisfied.add(id);
+      out.set(id, { timeS, lenM });
+      remaining--;
     }
   }
 
@@ -155,15 +165,8 @@ export async function oneToMany(
   srcScratch.dist[src.dense] = 0;
   srcScratch.lenTo[src.dense] = 0;
 
-  const srcTargetMap = targets.get(srcPacked);
-  if (srcTargetMap && srcTargetMap.has(src.dense)) {
-    const gid = srcTargetMap.get(src.dense)!;
-    if (!groupSatisfied.has(gid)) {
-      groupSatisfied.add(gid);
-      out.set(gid, { timeS: 0, lenM: 0 });
-      remaining--;
-    }
-  }
+  const srcIds = targets.get(srcPacked)?.get(src.dense);
+  if (srcIds) satisfy(srcIds, 0, 0);
   if (remaining === 0) return out;
 
   // Heuristic: minimum haversine distance to any unsatisfied destination,
@@ -216,11 +219,9 @@ export async function oneToMany(
 
     const tInner = targets.get(curTile);
     if (tInner) {
-      const id = tInner.get(curDense);
-      if (id !== undefined && !groupSatisfied.has(id)) {
-        groupSatisfied.add(id);
-        out.set(id, { timeS: curG, lenM: curLen });
-        remaining--;
+      const ids = tInner.get(curDense);
+      if (ids) {
+        satisfy(ids, curG, curLen);
         if (remaining === 0) break;
       }
     }

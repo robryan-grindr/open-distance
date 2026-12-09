@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+- **Nearby destinations no longer get a long first answer (#18).** A road node
+  that was a snap candidate of several destinations only counted for the
+  first, so the others fell through to the L1 overlay (31.5 km instead of
+  8.4 km in Manhattan) and the repeat call returned a neighbour's cached leg.
+  A candidate now satisfies every destination that lists it, and cached legs
+  are keyed by the whole candidate set (`leg2:` → `leg3:`; old entries are
+  ignored).
 - **`refresh.sh quarterly` — the one-command refresh.** Run once per quarter
   on the 2nd of March, June, September and December (the day after Cloudflare
   billing renews); roads, TIGER segments and addresses share that single run.
