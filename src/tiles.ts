@@ -1,7 +1,7 @@
 // Tile loader + LRU cache for the tiled L0 routing graph.
 // Format mirrors etl/_tile_io.py exactly.
 
-import { haversineMeters } from "./geo";
+import { haversineMeters } from "./geo.ts";
 
 export interface Tile {
   tx: number;
