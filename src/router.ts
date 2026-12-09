@@ -219,8 +219,11 @@ export async function oneToMany(
 
     const tInner = targets.get(curTile);
     if (tInner) {
-      satisfy(tInner.get(curDense), curG, curLen);
-      if (remaining === 0) break;
+      const ids = tInner.get(curDense);
+      if (ids !== undefined) {
+        satisfy(ids, curG, curLen);
+        if (remaining === 0) break;
+      }
     }
 
     const tile = active.tile;

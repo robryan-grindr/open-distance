@@ -1,10 +1,6 @@
 // Leg cache: one KV entry per (source node, destination candidate set).
-//
 // oneToMany settles a destination at whichever of its candidates it reaches
-// first, so the leg depends on the whole candidate set, not on the top-1 node.
-// Destinations a few metres apart can share a top-1 node but differ in their
-// other candidates and so get different legs; keying by the full set keeps a
-// repeat request on the answer the first one computed.
+// first, so destinations that share a top-1 node can still get different legs.
 
 import type { NodeRef, LegResult } from "./router.ts";
 
@@ -23,7 +19,6 @@ export function legCacheKey(version: string, src: NodeRef, candidateSet: string)
   return `leg3:${version}:${nodeIdStr(src)}:${candidateSet}:driving`;
 }
 
-// Returns the cached legs keyed by candidate-set key.
 export async function loadLegCacheBatch(
   kv: KVNamespace,
   version: string,

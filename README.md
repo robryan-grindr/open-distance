@@ -455,9 +455,12 @@ along the matching segment by house-number range. Returned as `interpolated`.
   Heap key `f = g + 1.5 × (haversine_to_nearest_unsatisfied_dest / 30 m/s)`.
   Slightly inadmissible — paths may be up to ~50% non-optimal in theory,
   empirically within minutes-level accuracy for cross-region. Settles at 2M
-  nodes max or stops at the 8 s deadline; destinations it hasn't reached fall
-  through to the L1 overlay, and get `ZERO_RESULTS` only if L1 has no answer.
-- `src/distancematrix.ts`: top-level handler.
+  nodes max.
+- `src/distancematrix.ts`: top-level handler. Gives each L0 search an 8 s
+  wall-clock budget; Workers' clock only advances across I/O, so in practice
+  that bounds time spent fetching tiles, and a warm search stops at the settle
+  cap. Destinations L0 doesn't reach, or beyond `L0_MAX_KM`, go to the L1
+  overlay, and get `ZERO_RESULTS` only if L1 has no answer.
 - `src/legcache.ts`: leg cache in KV under `leg3:` (src node → destination
   candidate set → time+meters).
 - Geocode cache prefix `geo4:` in KV — bumped historically when normalizer
