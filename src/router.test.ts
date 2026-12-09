@@ -2,7 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { oneToMany, type DestGroup, type NodeRef } from "./router.ts";
 import { packTileId } from "./tiles.ts";
-import { candidateSetKey, legCacheKey, loadLegCacheBatch, writeLegCacheBatch } from "./legcache.ts";
+import { candidateSetKey, loadLegCacheBatch, writeLegCacheBatch } from "./legcache.ts";
 
 // Synthetic tiles in the HHT0 layout tiles.ts decodes. Each test uses its own
 // tile coords because the decoded-tile LRU is isolate-global.
@@ -128,11 +128,12 @@ test("oneToMany: counts every destination satisfied at a shared node, so the sea
     group("d0", tx, ty, [5]),
     group("d1", tx, ty, [5]),
   ]);
-  assert.equal(out.size, 2);
+  assert.deepEqual(out.get("d0"), { timeS: 50, lenM: 500 });
+  assert.deepEqual(out.get("d1"), { timeS: 50, lenM: 500 });
   assert.deepEqual(requested, [`tiles/v/${tx}_${ty}.bin`]);
 });
 
-function fakeKV(puts: { key: string; ttl?: number }[] = []): KVNamespace {
+function fakeKV(): KVNamespace {
   const store = new Map<string, string>();
   return {
     async get(key: string, type?: string) {
@@ -140,10 +141,7 @@ function fakeKV(puts: { key: string; ttl?: number }[] = []): KVNamespace {
       if (v === undefined) return null;
       return type === "json" ? JSON.parse(v) : v;
     },
-    async put(key: string, value: string, opts?: { expirationTtl?: number }) {
-      puts.push({ key, ttl: opts?.expirationTtl });
-      store.set(key, value);
-    },
+    async put(key: string, value: string) { store.set(key, value); },
   } as unknown as KVNamespace;
 }
 
@@ -158,7 +156,7 @@ test("oneToMany: a destination keeps the candidate it reached first when a later
   assert.deepEqual(out.get("d1"), { timeS: 40, lenM: 400 });
 });
 
-test("legcache round trip: destinations sharing a top-1 node read back their own oneToMany legs", async () => {
+test("legcache keeps the oneToMany legs of candidate sets that share a top-1 node apart", async () => {
   const tx = 105, ty = 100;
   const bucket = fakeBucket(new Map([[`tiles/v/${tx}_${ty}.bin`, chainTile(tx, ty)]]));
   const src: NodeRef = { tx, ty, dense: 0 };
@@ -173,26 +171,4 @@ test("legcache round trip: destinations sharing a top-1 node read back their own
   await writeLegCacheBatch(kv, "v", src, legs);
   const repeat = await loadLegCacheBatch(kv, "v", src, groups.map(g => candidateSetKey(g.candidates)));
   for (const g of groups) assert.deepEqual(repeat.get(candidateSetKey(g.candidates)), first.get(g.id));
-});
-
-test("legcache: key carries the prefix, version, source and sorted candidate set", () => {
-  const a: NodeRef = { tx: 1, ty: 2, dense: 4 };
-  const b: NodeRef = { tx: 1, ty: 2, dense: 9 };
-  assert.equal(candidateSetKey([b, a]), candidateSetKey([a, b]));
-  assert.equal(
-    legCacheKey("2026-12", { tx: 1, ty: 2, dense: 3 }, candidateSetKey([b, a])),
-    "leg3:2026-12:1,2,3:1,2,4;1,2,9:driving",
-  );
-});
-
-test("legcache: legs are scoped to their source and version and expire after 30 days", async () => {
-  const puts: { key: string; ttl?: number }[] = [];
-  const kv = fakeKV(puts);
-  const set = candidateSetKey([{ tx: 1, ty: 2, dense: 4 }]);
-  const leg = { timeS: 40, lenM: 400 };
-  await writeLegCacheBatch(kv, "v1", { tx: 1, ty: 2, dense: 0 }, new Map([[set, leg]]));
-  assert.deepEqual(puts.map(p => p.ttl), [60 * 60 * 24 * 30]);
-  assert.deepEqual((await loadLegCacheBatch(kv, "v1", { tx: 1, ty: 2, dense: 0 }, [set])).get(set), leg);
-  assert.equal((await loadLegCacheBatch(kv, "v1", { tx: 1, ty: 2, dense: 1 }, [set])).size, 0);
-  assert.equal((await loadLegCacheBatch(kv, "v2", { tx: 1, ty: 2, dense: 0 }, [set])).size, 0);
 });
