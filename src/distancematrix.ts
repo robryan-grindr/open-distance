@@ -340,7 +340,6 @@ export async function handleDistanceMatrix(url: URL, env: Env): Promise<Response
     }
     const srcNode: NodeRef = { tx: oSnaps[0].tx, ty: oSnaps[0].ty, dense: oSnaps[0].dense };
 
-    // Only loads cached legs for destinations that snapped.
     const cacheableDests = destCacheKey.filter((k): k is string => k !== null);
     const cached = await loadLegCacheBatch(env.CACHE, env.DATA_VERSION, srcNode, cacheableDests);
 
