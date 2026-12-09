@@ -457,10 +457,9 @@ along the matching segment by house-number range. Returned as `interpolated`.
   empirically within minutes-level accuracy for cross-region. Settles at 2M
   nodes max.
 - `src/distancematrix.ts`: top-level handler. Gives each L0 search an 8 s
-  wall-clock budget; Workers' clock only advances across I/O, so in practice
-  that bounds time spent fetching tiles, and a warm search stops at the settle
-  cap. Destinations L0 doesn't reach, or beyond `L0_MAX_KM`, go to the L1
-  overlay, and get `ZERO_RESULTS` only if L1 has no answer.
+  budget, measured across tile fetches (the Workers clock only moves on I/O).
+  Destinations L0 doesn't reach, or beyond `L0_MAX_KM`, go to the L1 overlay
+  and get `ZERO_RESULTS` only if L1 has no answer.
 - `src/legcache.ts`: leg cache in KV under `leg3:` (src node → destination
   candidate set → time+meters).
 - Geocode cache prefix `geo4:` in KV — bumped historically when normalizer

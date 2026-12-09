@@ -14,7 +14,7 @@ export function candidateSetKey(candidates: NodeRef[]): string {
   return candidates.map(nodeIdStr).sort().join(";");
 }
 
-export function legCacheKey(version: string, src: NodeRef, candidateSet: string): string {
+function legCacheKey(version: string, src: NodeRef, candidateSet: string): string {
   // Versioned prefix lets us invalidate cached legs on router or key changes.
   return `leg3:${version}:${nodeIdStr(src)}:${candidateSet}:driving`;
 }
@@ -26,9 +26,9 @@ export async function loadLegCacheBatch(
   candidateSets: string[],
 ): Promise<Map<string, LegResult>> {
   const out = new Map<string, LegResult>();
-  await Promise.all([...new Set(candidateSets)].map(async set => {
-    const v = await kv.get(legCacheKey(version, src, set), "json") as { t: number; l: number } | null;
-    if (v) out.set(set, { timeS: v.t, lenM: v.l });
+  await Promise.all([...new Set(candidateSets)].map(async key => {
+    const v = await kv.get(legCacheKey(version, src, key), "json") as { t: number; l: number } | null;
+    if (v) out.set(key, { timeS: v.t, lenM: v.l });
   }));
   return out;
 }
@@ -39,7 +39,7 @@ export async function writeLegCacheBatch(
   src: NodeRef,
   legs: Map<string, LegResult>,
 ): Promise<void> {
-  await Promise.all([...legs.entries()].map(([set, v]) =>
-    kv.put(legCacheKey(version, src, set), JSON.stringify({ t: v.timeS, l: v.lenM }), { expirationTtl: LEG_TTL_S }),
+  await Promise.all([...legs.entries()].map(([key, v]) =>
+    kv.put(legCacheKey(version, src, key), JSON.stringify({ t: v.timeS, l: v.lenM }), { expirationTtl: LEG_TTL_S }),
   ));
 }

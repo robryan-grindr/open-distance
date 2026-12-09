@@ -326,8 +326,7 @@ export async function handleDistanceMatrix(url: URL, env: Env): Promise<Response
       destLon: g.lon ?? 0,
     };
   });
-  // Leg-cache key per destination: its whole candidate set, because the leg is
-  // whichever candidate the search reaches first. null = no snap.
+  // null = no snap.
   const destCacheKey: (string | null)[] = destGroups.map(g => g.candidates.length > 0 ? candidateSetKey(g.candidates) : null);
 
   for (let i = 0; i < origins.length; i++) {
@@ -340,8 +339,8 @@ export async function handleDistanceMatrix(url: URL, env: Env): Promise<Response
     }
     const srcNode: NodeRef = { tx: oSnaps[0].tx, ty: oSnaps[0].ty, dense: oSnaps[0].dense };
 
-    const cacheableDests = destCacheKey.filter((k): k is string => k !== null);
-    const cached = await loadLegCacheBatch(env.CACHE, env.DATA_VERSION, srcNode, cacheableDests);
+    const cacheKeys = destCacheKey.filter((k): k is string => k !== null);
+    const cached = await loadLegCacheBatch(env.CACHE, env.DATA_VERSION, srcNode, cacheKeys);
 
     // Build the set of dest groups that still need routing. For obviously
     // cross-country pairs (>1000 km haversine), skip L0 and go straight to L1 --

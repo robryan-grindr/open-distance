@@ -133,8 +133,7 @@ export async function oneToMany(
     }
   }
 
-  function satisfy(ids: string[] | undefined, timeS: number, lenM: number): void {
-    if (!ids) return;
+  function satisfy(ids: string[], timeS: number, lenM: number): void {
     for (const id of ids) {
       if (groupSatisfied.has(id)) continue;
       groupSatisfied.add(id);
@@ -166,7 +165,8 @@ export async function oneToMany(
   srcScratch.dist[src.dense] = 0;
   srcScratch.lenTo[src.dense] = 0;
 
-  satisfy(targets.get(srcPacked)?.get(src.dense), 0, 0);
+  const srcIds = targets.get(srcPacked)?.get(src.dense);
+  if (srcIds) satisfy(srcIds, 0, 0);
   if (remaining === 0) return out;
 
   // Heuristic: minimum haversine distance to any unsatisfied destination,
@@ -220,7 +220,7 @@ export async function oneToMany(
     const tInner = targets.get(curTile);
     if (tInner) {
       const ids = tInner.get(curDense);
-      if (ids !== undefined) {
+      if (ids) {
         satisfy(ids, curG, curLen);
         if (remaining === 0) break;
       }
